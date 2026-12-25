@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Daily Panchang Widget · AstralynLabs sample</title>
+  <meta name="description" content="Zero-dependency sample widget that shows the daily Panchang from the AstralynLabs API." />
+  <style>
+    :root {
+      --bg: #f6f1e7;
+      --card: #fffdf8;
+      --ink: #1f1a14;
+      --muted: #6d6256;
+      --line: #e6dccb;
+      --accent: #9a4b12;
+      --accent-ink: #fffaf3;
+      --bad: #8d2b2b;
+      color-scheme: light;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    main { max-width: 760px; margin: 0 auto; padding: 28px 16px 48px; }
+    h1 { font-size: 1.55rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+    .lede { color: var(--muted); margin: 0 0 18px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 8px 24px rgba(60, 40, 10, 0.05);
+    }
+    form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 0.86rem; color: var(--muted); }
+    input, select, button { font: inherit; }
+    input, select {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 12px;
+      background: #fff;
+      color: var(--ink);
+    }
+    .full { grid-column: 1 / -1; }
+    button {
+      grid-column: 1 / -1;
+      border: 0;
+      border-radius: 10px;
+      padding: 11px 14px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      cursor: pointer;
+      font-weight: 650;
+    }
+    button:disabled { opacity: 0.65; cursor: progress; }
+    .note { font-size: 0.82rem; color: var(--muted); margin: 12px 0 0; }
+    #status { margin: 14px 0 0; min-height: 1.3em; }
+    #status.error { color: var(--bad); }
+    .result { margin-top: 16px; }
+    .head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+    .head h2 { margin: 0; font-size: 1.2rem; }
+    .meta { color: var(--muted); font-size: 0.86rem; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+    .limb { border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: #fff; }
+    .limb .k { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .limb .v { font-size: 1.05rem; font-weight: 650; margin-top: 2px; }
+    .limb .s { color: var(--muted); font-size: 0.82rem; margin-top: 2px; }
+    footer { margin-top: 18px; font-size: 0.85rem; color: var(--muted); }
+    a { color: var(--accent); }
+    @media (max-width: 560px) {
+      form, .grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Daily Panchang</h1>
+    <p class="lede">Sample widget for the <a href="https://astralynlabs.com">AstralynLabs</a> Panchang API. Pick a city and a date.</p>
+
+    <section class="card">
+      <form id="form">
+        <label>City
+          <select id="city" name="city"></select>
+        </label>
+        <label>Date
+          <input id="date" name="date" type="date" required />
+        </label>
+        <label class="full">API key (local testing only)
+          <input id="apiKey" name="apiKey" type="password" autocomplete="off" spellcheck="false" placeholder="YOUR_ASTRALYNLABS_API_KEY" />
+        </label>
+        <button id="go" type="submit">Show Panchang</button>
+      </form>
+      <p class="note">This page calls the API from the browser, so the key is visible to anyone using the page. Use it only for local testing. In production, keep the key on your server and call a proxy such as <code>examples/node-proxy</code>.</p>
+      <p id="status" role="status"></p>
+      <div id="result" class="result" hidden></div>
+    </section>
+
+    <footer>
+      Endpoint used: <code>GET https://api.astralynlabs.com/api/v1/astronomy/panchang</code>.
+      Docs: <a href="https://astralynlabs.com/docs">astralynlabs.com/docs</a> ·
+      Playground: <a href="https://astralynlabs.com/playground">astralynlabs.com/playground</a>
+    </footer>
+  </main>
+
+  <script>
+    // Verified against the public OpenAPI 3.1 spec at https://api.astralynlabs.com/openapi.json
+    // GET /api/v1/astronomy/panchang
+    // Required query: date, latitude, longitude, timezone
+    // Optional query: elevation, ayanamsa, place
+    // Auth: X-API-Key
+    const ENDPOINT = "https://api.astralynlabs.com/api/v1/astronomy/panchang";
+
+    const CITIES = [
+      { name: "Pune", latitude: 18.5204, longitude: 73.8567, timezone: "Asia/Kolkata" },
+      { name: "Mumbai", latitude: 19.0760, longitude: 72.8777, timezone: "Asia/Kolkata" },
+      { name: "Delhi", latitude: 28.6139, longitude: 77.2090, timezone: "Asia/Kolkata" },
+      { name: "Bengaluru", latitude: 12.9716, longitude: 77.5946, timezone: "Asia/Kolkata" },
+      { name: "New York", latitude: 40.7128, longitude: -74.0060, timezone: "America/New_York" }
+    ];
+
+    const cityEl = document.getElementById("city");
+    const dateEl = document.getElementById("date");
+    const keyEl = document.getElementById("apiKey");
+    const form = document.getElementById("form");
+    const statusEl = document.getElementById("status");
+    const resultEl = document.getElementById("result");
+    const go = document.getElementById("go");
+
+    for (const city of CITIES) {
+      const opt = document.createElement("option");
+      opt.value = city.name;
+      opt.textContent = city.name;
+      cityEl.appendChild(opt);
+    }
+
+    function todayInZone(timeZone) {
+      // en-CA gives YYYY-MM-DD
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+    }
+
+    function selectedCity() {
+      return CITIES.find((c) => c.name === cityEl.value) || CITIES[0];
+    }
+
+    dateEl.value = todayInZone(selectedCity().timezone);
+    cityEl.addEventListener("change", () => {
+      dateEl.value = todayInZone(selectedCity().timezone);
+    });
+
+    function formatInstant(iso, timeZone) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso;
+      return new Intl.DateTimeFormat("en-GB", {
+        timeZone,
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        day: "2-digit",
+        month: "short"
+      }).format(d);
+    }
+
+    function limbCard(label, limb, timeZone, extra) {
+      const name = limb && limb.name ? limb.name : "—";
+      const ends = limb && limb.ends_at ? "Ends " + formatInstant(limb.ends_at, timeZone) : "";
+      const sub = [extra, ends].filter(Boolean).join(" · ");
+      return (
+        '<div class="limb"><div class="k">' + escapeHtml(label) + '</div>' +
+        '<div class="v">' + escapeHtml(name) + '</div>' +
+        (sub ? '<div class="s">' + escapeHtml(sub) + '</div>' : "") +
+        "</div>"
+      );
+    }
+
+    function timeCard(label, iso, timeZone) {
+      return (
+        '<div class="limb"><div class="k">' + escapeHtml(label) + '</div>' +
+        '<div class="v">' + escapeHtml(formatInstant(iso, timeZone)) + "</div></div>"
+      );
+    }
+
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function render(payload, city) {
+      const data = payload.data;
+      const meta = payload.meta || {};
+      const tz = data.timezone || city.timezone;
+      const times = data.times || {};
+      const paksha = data.paksha
+        ? data.paksha + (data.paksha_tithi ? " · " + data.paksha_tithi : "")
+        : "";
+
+      resultEl.hidden = false;
+      resultEl.innerHTML =
+        '<div class="head"><h2>' + escapeHtml(data.place || city.name) + " · " + escapeHtml(data.date) + "</h2>" +
+        '<div class="meta">' + escapeHtml(data.vara && data.vara.name ? data.vara.name : "") +
+        (meta.ayanamsa ? " · " + escapeHtml(meta.ayanamsa) : "") +
+        (meta.day_rule ? " · " + escapeHtml(meta.day_rule) : "") +
+        "</div></div>" +
+        '<div class="grid">' +
+        limbCard("Tithi", data.tithi, tz, paksha) +
+        limbCard("Nakshatra", data.nakshatra, tz) +
+        limbCard("Yoga", data.yoga, tz) +
+        limbCard("Karana", data.karana, tz) +
+        timeCard("Sunrise", times.sunrise, tz) +
+        timeCard("Sunset", times.sunset, tz) +
+        timeCard("Moonrise", times.moonrise, tz) +
+        timeCard("Moonset", times.moonset, tz) +
+        "</div>" +
+        (meta.request_id ? '<p class="meta">Request id: ' + escapeHtml(meta.request_id) + "</p>" : "");
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const city = selectedCity();
+      const apiKey = keyEl.value.trim();
+      statusEl.className = "";
+      resultEl.hidden = true;
+
+      if (!apiKey || apiKey === "YOUR_ASTRALYNLABS_API_KEY") {
+        statusEl.className = "error";
+        statusEl.textContent = "Enter an API key to call the Panchang endpoint. Keys are issued to invited developer teams.";
+        return;
+      }
+      if (!dateEl.value) {
+        statusEl.className = "error";
+        statusEl.textContent = "Choose a date.";
+        return;
+      }
+
+      const url = new URL(ENDPOINT);
+      url.searchParams.set("date", dateEl.value);
+      url.searchParams.set("latitude", String(city.latitude));
+      url.searchParams.set("longitude", String(city.longitude));
+      url.searchParams.set("timezone", city.timezone);
+      url.searchParams.set("place", city.name);
+
+      go.disabled = true;
+      statusEl.textContent = "Loading…";
+      try {
+        const res = await fetch(url, {
+          headers: { "X-API-Key": apiKey, Accept: "application/json" }
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          const message = body && body.error && body.error.message
+            ? body.error.message
+            : "Request failed with HTTP " + res.status;
+          const code = body && body.error && body.error.code ? " (" + body.error.code + ")" : "";
+          throw new Error(message + code);
+        }
+        if (!body || !body.data) throw new Error("Unexpected response shape.");
+        render(body, city);
+        statusEl.textContent = "";
+      } catch (err) {
+        statusEl.className = "error";
+        statusEl.textContent = err && err.message ? err.message : "Request failed.";
+      } finally {
+        go.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
